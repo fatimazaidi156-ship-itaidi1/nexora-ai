@@ -1,0 +1,8 @@
+# Alternative to railway.json's Dockerfile builder — if you prefer Railway's
+# Nixpacks auto-detection instead of the production Dockerfile, this file
+# ensures migrations run before the app starts.
+[phases.build]
+cmds = ["npm run build"]
+
+[start]
+cmd = "npm run migration:run && node dist/main.js"

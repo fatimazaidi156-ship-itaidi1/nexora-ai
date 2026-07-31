@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Nexora AI — AI Brain Admin</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: 'Inter', system-ui, sans-serif; }
+  .tab-active { background: #111827; color: white; }
+  ::-webkit-scrollbar { width: 8px; }
+  ::-webkit-scrollbar-thumb { background: #d1d5db; border-radius: 4px; }
+</style>
+</head>
+<body class="bg-gray-50 text-gray-900">
+
+<div id="app" class="min-h-screen flex">
+
+  <!-- Sidebar -->
+  <aside class="w-60 bg-gray-900 text-gray-200 flex flex-col shrink-0">
+    <div class="px-5 py-5 text-lg font-semibold text-white border-b border-gray-800">
+      Nexora AI · Brain
+    </div>
+    <nav class="flex-1 py-3" id="nav">
+      <!-- populated by JS -->
+    </nav>
+    <div class="px-5 py-4 border-t border-gray-800 text-xs text-gray-400" id="session-info">
+      Not signed in
+    </div>
+  </aside>
+
+  <!-- Main -->
+  <main class="flex-1 flex flex-col">
+    <header class="bg-white border-b px-6 py-4 flex items-center justify-between">
+      <h1 id="page-title" class="text-xl font-semibold">Dashboard</h1>
+      <button id="logout-btn" class="text-sm text-gray-500 hover:text-gray-800 hidden">Sign out</button>
+    </header>
+    <div id="content" class="flex-1 p-6 overflow-y-auto"></div>
+  </main>
+
+</div>
+
+<script>
+// ---------------------------------------------------------------------------
+// Nexora AI — AI Brain Admin UI
+// Deliberately dependency-free (no build step) so it can be opened directly
+// or served as static files behind any web server. Talks to the Module 1-3
+// API endpoints via fetch(). Configure API_BASE below (or use the login
+// screen's "API URL" field) to point at your running backend.
+// ---------------------------------------------------------------------------
+
+const state = {
+  apiBase: localStorage.getItem('nexora_api_base') || 'http://localhost:3000/api/v1',
+  accessToken: localStorage.getItem('nexora_access_token') || null,
+  refreshToken: localStorage.getItem('nexora_refresh_token') || null,
+  user: JSON.parse(localStorage.getItem('nexora_user') || 'null'),
+  page: 'dashboard',
+};
+
+const NAV_ITEMS = [
+  { key: 'dashboard', label: '📊 Dashboard' },
+  { key: 'knowledge', label: '📚 Knowledge Base' },
+  { key: 'faqs', label: '❓ FAQ Training' },
+  { key: 'prompts', label: '🧠 System Prompts' },
+  { key: 'templates', label: '🧩 Prompt Templates' },
+  { key: 'handoffs', label: '🙋 Human Handoff' },
+];
+
+async function api(path, options = {}) {
+  const res = await fetch(`${state.apiBase}${path}`, {
+    ...options,
+    headers: {
+      ...(options.body && !(options.body instanceof FormData) ? { 'content-type': 'application/json' } : {}),
+      ...(state.accessToken ? { authorization: `Bearer ${state.accessToken}` } : {}),
+      ...(options.headers || {}),
+    },
+  });
+  if (res.status === 401) {
+    logout();
+    throw new Error('Session expired — please sign in again.');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || `Request failed (${res.status})`);
+  return data.data !== undefined ? data.data : data;
+}
+
+function logout() {
+  state.accessToken = null;
+  state.refreshToken = null;
+  state.user = null;
+  localStorage.removeItem('nexora_access_token');
+  localStorage.removeItem('nexora_refresh_token');
+  localStorage.removeItem('nexora_user');
+  render();
+}
+
+async function login(email, password, apiBase) {
+  state.apiBase = apiBase;
+  localStorage.setItem('nexora_api_base', apiBase);
+
+  const res = await fetch(`${state.apiBase}/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || 'Login failed');
+
+  const { user, tokens } = data.data;
+  state.accessToken = tokens.accessToken;
+  state.refreshToken = tokens.refreshToken;
+  state.user = user;
+  localStorage.setItem('nexora_access_token', tokens.accessToken);
+  localStorage.setItem('nexora_refresh_token', tokens.refreshToken);
+  localStorage.setItem('nexora_user', JSON.stringify(user));
+
+  render();
+}
+
+// ---------- Rendering ----------
+
+function render() {
+  renderNav();
+  document.getElementById('logout-btn').classList.toggle('hidden', !state.accessToken);
+  document.getElementById('session-info').textContent = state.user
+    ? `${state.user.name} · ${state.user.role}`
+    : 'Not signed in';
+
+  const content = document.getElementById('content');
+  const title = document.getElementById('page-title');
+
+  if (!state.accessToken) {
+    title.textContent = 'Sign in';
+    content.innerHTML = loginView();
+    document.getElementById('login-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const form = new FormData(e.target);
+      const errEl = document.getElementById('login-error');
+      errEl.classList.add('hidden');
+      try {
+        await login(form.get('email'), form.get('password'), form.get('apiBase'));
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+      }
+    });
+    return;
+  }
+
+  const navItem = NAV_ITEMS.find((n) => n.key === state.page);
+  title.textContent = navItem ? navItem.label.replace(/^\S+\s/, '') : 'Dashboard';
+
+  const pages = {
+    dashboard: renderDashboard,
+    knowledge: renderKnowledge,
+    faqs: renderFaqs,
+    prompts: renderPrompts,
+    templates: renderTemplates,
+    handoffs: renderHandoffs,
+  };
+  (pages[state.page] || renderDashboard)(content);
+}
+
+function renderNav() {
+  const nav = document.getElementById('nav');
+  nav.innerHTML = '';
+  if (!state.accessToken) return;
+
+  NAV_ITEMS.forEach((item) => {
+    const btn = document.createElement('button');
+    btn.className = `w-full text-left px-5 py-2.5 text-sm hover:bg-gray-800 transition ${state.page === item.key ? 'tab-active' : ''}`;
+    btn.textContent = item.label;
+    btn.onclick = () => { state.page = item.key; render(); };
+    nav.appendChild(btn);
+  });
+}
+
+function loginView() {
+  return `
+    <div class="max-w-sm mx-auto mt-16 bg-white p-8 rounded-xl shadow-sm border">
+      <h2 class="text-lg font-semibold mb-1">Sign in to Nexora AI</h2>
+      <p class="text-sm text-gray-500 mb-6">AI Brain Admin — Firm Admin or Super Admin access</p>
+      <form id="login-form" class="space-y-4">
+        <div>
+          <label class="text-xs text-gray-500">API Base URL</label>
+          <input name="apiBase" value="${state.apiBase}" class="w-full border rounded-lg px-3 py-2 text-sm" required />
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">Email</label>
+          <input name="email" type="email" class="w-full border rounded-lg px-3 py-2 text-sm" required />
+        </div>
+        <div>
+          <label class="text-xs text-gray-500">Password</label>
+          <input name="password" type="password" class="w-full border rounded-lg px-3 py-2 text-sm" required />
+        </div>
+        <div id="login-error" class="text-sm text-red-600 hidden"></div>
+        <button class="w-full bg-gray-900 text-white rounded-lg py-2 text-sm font-medium hover:bg-gray-800">Sign in</button>
+      </form>
+    </div>`;
+}
+
+// ---------- Dashboard ----------
+
+async function renderDashboard(content) {
+  content.innerHTML = `<div class="text-gray-400 text-sm">Loading analytics…</div>`;
+  try {
+    const summary = await api('/ai-brain-analytics/summary');
+    content.innerHTML = `
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+        ${kpiCard('Total AI Calls', summary.totalAiCalls)}
+        ${kpiCard('Success Rate', summary.aiCallSuccessRatePercent != null ? summary.aiCallSuccessRatePercent + '%' : '—')}
+        ${kpiCard('Avg Latency', summary.averageLatencyMs != null ? summary.averageLatencyMs + ' ms' : '—')}
+        ${kpiCard('Containment Rate', summary.containmentRatePercent != null ? summary.containmentRatePercent + '%' : '—')}
+        ${kpiCard('Guardrail Triggers', summary.guardrailViolations)}
+        ${kpiCard('Total Sessions', summary.totalSessions)}
+        ${kpiCard('Total Handoffs', summary.totalHandoffs)}
+        ${kpiCard('Avg Handoff Response', summary.avgHandoffResponseSeconds != null ? summary.avgHandoffResponseSeconds + 's' : '—')}
+      </div>
+      <div class="bg-white border rounded-xl p-5">
+        <h3 class="font-medium mb-3 text-sm text-gray-700">Calls by Provider</h3>
+        <div class="flex gap-6">
+          ${Object.entries(summary.callsByProvider || {}).map(([p, c]) => `
+            <div class="text-center">
+              <div class="text-2xl font-semibold">${c}</div>
+              <div class="text-xs text-gray-500 uppercase">${p}</div>
+            </div>`).join('') || '<div class="text-sm text-gray-400">No AI calls recorded yet.</div>'}
+        </div>
+      </div>`;
+  } catch (err) {
+    content.innerHTML = errorBox(err.message);
+  }
+}
+
+function kpiCard(label, value) {
+  return `<div class="bg-white border rounded-xl p-4">
+    <div class="text-2xl font-semibold">${value ?? '—'}</div>
+    <div class="text-xs text-gray-500 mt-1">${label}</div>
+  </div>`;
+}
+
+function errorBox(message) {
+  return `<div class="bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg p-4">${message}</div>`;
+}
+
+// ---------- Knowledge Base ----------
+
+async function renderKnowledge(content) {
+  content.innerHTML = `
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+      <div class="bg-white border rounded-xl p-5">
+        <h3 class="font-medium mb-3 text-sm">Upload a file (PDF / text)</h3>
+        <form id="upload-form" class="space-y-3">
+          <input type="file" name="file" class="text-sm" required />
+          <button class="bg-gray-900 text-white text-sm rounded-lg px-4 py-2">Upload &amp; Index</button>
+        </form>
+        <div id="upload-status" class="text-xs mt-2"></div>
+      </div>
+      <div class="bg-white border rounded-xl p-5">
+        <h3 class="font-medium mb-3 text-sm">Crawl a website</h3>
+        <form id="crawl-form" class="space-y-3">
+          <input type="url" name="url" placeholder="https://yourfirm.com" class="w-full border rounded-lg px-3 py-2 text-sm" required />
+          <input type="number" name="maxPages" placeholder="Max pages (default 10)" class="w-full border rounded-lg px-3 py-2 text-sm" />
+          <button class="bg-gray-900 text-white text-sm rounded-lg px-4 py-2">Crawl &amp; Index</button>
+        </form>
+        <div id="crawl-status" class="text-xs mt-2"></div>
+      </div>
+    </div>
+    <div class="bg-white border rounded-xl p-5">
+      <h3 class="font-medium mb-3 text-sm">Indexed Documents</h3>
+      <div id="doc-list" class="text-sm text-gray-400">Loading…</div>
+    </div>`;
+
+  document.getElementById('upload-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const file = e.target.file.files[0];
+    const fd = new FormData();
+    fd.append('file', file);
+    const statusEl = document.getElementById('upload-status');
+    statusEl.textContent = 'Uploading…';
+    try {
+      await api('/knowledge-base/upload', { method: 'POST', body: fd });
+      statusEl.textContent = '✅ Uploaded and indexed.';
+      loadDocs();
+    } catch (err) {
+      statusEl.textContent = `❌ ${err.message}`;
+    }
+  });
+
+  document.getElementById('crawl-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = new FormData(e.target);
+    const statusEl = document.getElementById('crawl-status');
+    statusEl.textContent = 'Crawling…';
+    try {
+      const result = await api('/knowledge-base/crawl', {
+        method: 'POST',
+        body: JSON.stringify({ url: form.get('url'), maxPages: form.get('maxPages') ? Number(form.get('maxPages')) : undefined }),
+      });
+      statusEl.textContent = `✅ Indexed ${result.pagesIndexed} page(s).`;
+      loadDocs();
+    } catch (err) {
+      statusEl.textContent = `❌ ${err.message}`;
+    }
+  });
+
+  async function loadDocs() {
+    const listEl = document.getElementById('doc-list');
+    try {
+      const docs = await api('/knowledge-base/documents');
+      listEl.innerHTML = docs.length ? `
+        <table class="w-full text-sm">
+          <thead><tr class="text-left text-gray-500 border-b"><th class="py-2">Title</th><th>Type</th><th>Status</th><th>Chunks</th><th></th></tr></thead>
+          <tbody>
+            ${docs.map((d) => `
+              <tr class="border-b last:border-0">
+                <td class="py-2">${d.title}</td>
+                <td>${d.sourceType}</td>
+                <td>${statusPill(d.status)}</td>
+                <td>${d.chunkCount}</td>
+                <td><button class="text-red-600 text-xs" onclick="deleteDoc('${d.id}')">Delete</button></td>
+              </tr>`).join('')}
+          </tbody>
+        </table>` : '<div class="text-gray-400">No documents indexed yet.</div>';
+    } catch (err) {
+      listEl.innerHTML = errorBox(err.message);
+    }
+  }
+
+  window.deleteDoc = async (id) => {
+    if (!confirm('Delete this document and all its indexed chunks?')) return;
+    await api(`/knowledge-base/documents/${id}`, { method: 'DELETE' });
+    loadDocs();
+  };
+
+  loadDocs();
+}
+
+function statusPill(status) {
+  const colors = { ready: 'bg-green-100 text-green-700', processing: 'bg-yellow-100 text-yellow-700', pending: 'bg-gray-100 text-gray-600', failed: 'bg-red-100 text-red-700' };
+  return `<span class="px-2 py-0.5 rounded-full text-xs ${colors[status] || ''}">${status}</span>`;
+}
+
+// ---------- FAQ Training ----------
+
+async function renderFaqs(content) {
+  content.innerHTML = `
+    <div class="bg-white border rounded-xl p-5 mb-6">
+      <h3 class="font-medium mb-3 text-sm">Add a trained FAQ</h3>
+      <form id="faq-form" class="space-y-3">
+        <input name="question" placeholder="Question (e.g. Do you offer free consultations?)" class="w-full border rounded-lg px-3 py-2 text-sm" required />
+        <textarea name="answer" placeholder="Answer" rows="3" class="w-full border rounded-lg px-3 py-2 text-sm" required></textarea>
+        <input name="category" placeholder="Category (optional)" class="w-full border rounded-lg px-3 py-2 text-sm" />
+        <button class="bg-gray-900 text-white text-sm rounded-lg px-4 py-2">Save &amp; Train</button>
+      </form>
+      <div id="faq-status" class="text-xs mt-2"></div>
+    </div>
+    <div class="bg-white border rounded-xl p-5">
+      <h3 class="font-medium mb-3 text-sm">Trained FAQs</h3>
+      <div id="faq-list" class="text-sm text-gray-400">Loading…</div>
+    </div>`;
+
+  document.getElementById('faq-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = new FormData(e.target);
+    const statusEl = document.getElementById('faq-status');
+    try {
+      await api('/knowledge-base/faqs', {
+        method: 'POST',
+        body: JSON.stringify({ question: form.get('question'), answer: form.get('answer'), category: form.get('category') || undefined }),
+      });
+      statusEl.textContent = '✅ FAQ trained.';
+      e.target.reset();
+      loadFaqs();
+    } catch (err) {
+      statusEl.textContent = `❌ ${err.message}`;
+    }
+  });
+
+  async function loadFaqs() {
+    const listEl = document.getElementById('faq-list');
+    const faqs = await api('/knowledge-base/faqs').catch((err) => { listEl.innerHTML = errorBox(err.message); return []; });
+    listEl.innerHTML = faqs.length ? faqs.map((f) => `
+      <div class="border-b last:border-0 py-3">
+        <div class="font-medium text-sm">${f.question}</div>
+        <div class="text-sm text-gray-600 mt-1">${f.answer}</div>
+        ${f.category ? `<span class="inline-block mt-1 text-xs bg-gray-100 px-2 py-0.5 rounded-full">${f.category}</span>` : ''}
+      </div>`).join('') : '<div class="text-gray-400">No FAQs trained yet.</div>';
+  }
+
+  loadFaqs();
+}
+
+// ---------- System Prompts ----------
+
+async function renderPrompts(content) {
+  content.innerHTML = `
+    <div class="bg-white border rounded-xl p-5 mb-6">
+      <h3 class="font-medium mb-3 text-sm">Create a new prompt version</h3>
+      <form id="prompt-form" class="space-y-3">
+        <input name="key" value="receptionist_core" class="w-full border rounded-lg px-3 py-2 text-sm" required />
+        <textarea name="content" rows="6" placeholder="System prompt content…" class="w-full border rounded-lg px-3 py-2 text-sm font-mono" required></textarea>
+        <input name="changeNotes" placeholder="What changed? (optional)" class="w-full border rounded-lg px-3 py-2 text-sm" />
+        <button class="bg-gray-900 text-white text-sm rounded-lg px-4 py-2">Save as Draft Version</button>
+      </form>
+      <div id="prompt-status" class="text-xs mt-2"></div>
+    </div>
+    <div class="bg-white border rounded-xl p-5">
+      <h3 class="font-medium mb-3 text-sm">Version History — <code id="hist-key">receptionist_core</code></h3>
+      <div id="prompt-history" class="text-sm text-gray-400">Loading…</div>
+    </div>`;
+
+  document.getElementById('prompt-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = new FormData(e.target);
+    const statusEl = document.getElementById('prompt-status');
+    try {
+      await api('/system-prompts', {
+        method: 'POST',
+        body: JSON.stringify({ key: form.get('key'), content: form.get('content'), changeNotes: form.get('changeNotes') || undefined }),
+      });
+      statusEl.textContent = '✅ Draft version saved. Publish it below when ready.';
+      loadHistory(form.get('key'));
+    } catch (err) {
+      statusEl.textContent = `❌ ${err.message}`;
+    }
+  });
+
+  async function loadHistory(key) {
+    document.getElementById('hist-key').textContent = key;
+    const historyEl = document.getElementById('prompt-history');
+    try {
+      const versions = await api(`/system-prompts/${key}/history`);
+      historyEl.innerHTML = versions.length ? versions.map((v) => `
+        <div class="border-b last:border-0 py-3 flex items-start justify-between gap-4">
+          <div>
+            <div class="text-sm font-medium">v${v.version} ${statusPill(v.status)}</div>
+            <div class="text-xs text-gray-500 mt-1">${v.changeNotes || 'No notes'}</div>
+            <pre class="text-xs bg-gray-50 rounded p-2 mt-2 whitespace-pre-wrap">${v.content.slice(0, 200)}${v.content.length > 200 ? '…' : ''}</pre>
+          </div>
+          <div class="flex gap-2 shrink-0">
+            <button class="text-xs text-blue-600" onclick="publishPrompt('${key}', ${v.version})">Publish</button>
+          </div>
+        </div>`).join('') : '<div class="text-gray-400">No versions yet.</div>';
+    } catch (err) {
+      historyEl.innerHTML = errorBox(err.message);
+    }
+  }
+
+  window.publishPrompt = async (key, version) => {
+    await api('/system-prompts/publish', { method: 'PATCH', body: JSON.stringify({ key, version }) });
+    loadHistory(key);
+  };
+
+  loadHistory('receptionist_core');
+}
+
+// ---------- Prompt Templates ----------
+
+async function renderTemplates(content) {
+  content.innerHTML = `
+    <div class="bg-white border rounded-xl p-5 mb-6">
+      <h3 class="font-medium mb-3 text-sm">Create / update a template</h3>
+      <form id="template-form" class="space-y-3">
+        <input name="name" placeholder="Template name (e.g. greeting)" class="w-full border rounded-lg px-3 py-2 text-sm" required />
+        <textarea name="template" rows="3" placeholder="Hi {{clientName}}, thanks for calling {{firmName}}!" class="w-full border rounded-lg px-3 py-2 text-sm font-mono" required></textarea>
+        <input name="language" placeholder="Language code (default: en)" class="w-full border rounded-lg px-3 py-2 text-sm" />
+        <button class="bg-gray-900 text-white text-sm rounded-lg px-4 py-2">Save Template</button>
+      </form>
+      <div id="template-status" class="text-xs mt-2"></div>
+    </div>
+    <div class="bg-white border rounded-xl p-5">
+      <h3 class="font-medium mb-3 text-sm">Templates</h3>
+      <div id="template-list" class="text-sm text-gray-400">Loading…</div>
+    </div>`;
+
+  document.getElementById('template-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = new FormData(e.target);
+    const statusEl = document.getElementById('template-status');
+    try {
+      await api('/prompt-templates', {
+        method: 'POST',
+        body: JSON.stringify({ name: form.get('name'), template: form.get('template'), language: form.get('language') || undefined }),
+      });
+      statusEl.textContent = '✅ Template saved.';
+      loadTemplates();
+    } catch (err) {
+      statusEl.textContent = `❌ ${err.message}`;
+    }
+  });
+
+  async function loadTemplates() {
+    const listEl = document.getElementById('template-list');
+    try {
+      const templates = await api('/prompt-templates');
+      listEl.innerHTML = templates.length ? templates.map((t) => `
+        <div class="border-b last:border-0 py-3">
+          <div class="text-sm font-medium">${t.name} <span class="text-xs text-gray-400">(${t.language})</span></div>
+          <pre class="text-xs bg-gray-50 rounded p-2 mt-1 whitespace-pre-wrap">${t.template}</pre>
+          <div class="text-xs text-gray-500 mt-1">Variables: ${(t.variables || []).join(', ') || 'none'}</div>
+        </div>`).join('') : '<div class="text-gray-400">No templates yet.</div>';
+    } catch (err) {
+      listEl.innerHTML = errorBox(err.message);
+    }
+  }
+
+  loadTemplates();
+}
+
+// ---------- Human Handoff Queue ----------
+
+async function renderHandoffs(content) {
+  content.innerHTML = `<div id="handoff-list" class="bg-white border rounded-xl p-5 text-sm text-gray-400">Loading…</div>`;
+
+  async function loadQueue() {
+    const listEl = document.getElementById('handoff-list');
+    try {
+      const queue = await api('/handoffs/queue');
+      listEl.innerHTML = queue.length ? `
+        <table class="w-full text-sm">
+          <thead><tr class="text-left text-gray-500 border-b"><th class="py-2">Reason</th><th>Context</th><th>Waiting since</th><th></th></tr></thead>
+          <tbody>
+            ${queue.map((h) => `
+              <tr class="border-b last:border-0">
+                <td class="py-2">${h.reason.replace(/_/g, ' ')}</td>
+                <td class="max-w-xs truncate">${h.context || '—'}</td>
+                <td>${new Date(h.createdAt).toLocaleString()}</td>
+                <td class="space-x-2">
+                  <button class="text-blue-600 text-xs" onclick="ackHandoff('${h.id}')">Acknowledge</button>
+                  <button class="text-green-600 text-xs" onclick="resolveHandoff('${h.id}')">Resolve</button>
+                </td>
+              </tr>`).join('')}
+          </tbody>
+        </table>` : '<div class="text-gray-400">No pending handoffs — the AI is handling everything 🎉</div>';
+    } catch (err) {
+      listEl.innerHTML = errorBox(err.message);
+    }
+  }
+
+  window.ackHandoff = async (id) => { await api(`/handoffs/${id}/acknowledge`, { method: 'PATCH' }); loadQueue(); };
+  window.resolveHandoff = async (id) => { await api(`/handoffs/${id}/resolve`, { method: 'PATCH' }); loadQueue(); };
+
+  loadQueue();
+}
+
+// ---------- Boot ----------
+
+document.getElementById('logout-btn').addEventListener('click', logout);
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+# ---------- Build stage ----------
+FROM node:20-alpine AS build
+WORKDIR /usr/src/app
+
+COPY package*.json ./
+RUN npm ci
+
+COPY . .
+ARG NEXT_PUBLIC_API_BASE
+ENV NEXT_PUBLIC_API_BASE=${NEXT_PUBLIC_API_BASE}
+RUN npm run build
+
+# ---------- Final runtime image (Next.js standalone output) ----------
+FROM node:20-alpine AS runtime
+WORKDIR /usr/src/app
+ENV NODE_ENV=production
+
+RUN addgroup -g 1001 -S nodejs && adduser -S nexora -u 1001
+
+COPY --from=build /usr/src/app/public ./public
+COPY --from=build --chown=nexora:nodejs /usr/src/app/.next/standalone ./
+COPY --from=build --chown=nexora:nodejs /usr/src/app/.next/static ./.next/static
+
+USER nexora
+EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD node -e "require('http').get('http://localhost:3000/', (r) => process.exit(r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))"
+
+CMD ["node", "server.js"]

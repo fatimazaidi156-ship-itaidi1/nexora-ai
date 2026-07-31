@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Sample Law Firm Website — Widget Demo</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>
+  body { font-family: -apple-system, sans-serif; margin: 0; color: #111827; }
+  header { padding: 24px 48px; border-bottom: 1px solid #e5e7eb; }
+  main { max-width: 800px; margin: 0 auto; padding: 64px 24px; text-align: center; }
+  h1 { font-size: 2rem; margin-bottom: 12px; }
+  p { color: #6b7280; font-size: 1.05rem; }
+</style>
+</head>
+<body>
+  <header><strong>Smith &amp; Associates Law</strong></header>
+  <main>
+    <h1>This is a sample law firm's website.</h1>
+    <p>The chat bubble in the bottom-right corner is the Nexora AI widget — click it to try the AI receptionist.</p>
+    <p style="margin-top:40px; font-size: 0.85rem;">Edit the <code>data-tenant-id</code> and <code>data-api-base</code> attributes below to point at your running API and a real tenant.</p>
+  </main>
+
+  <script
+    src="./widget.js"
+    data-tenant-id="REPLACE_WITH_YOUR_TENANT_ID"
+    data-api-base="http://localhost:3000/api/v1"
+    data-primary-color="#4f46e5"
+    data-greeting-label="Chat with Smith & Associates"
+    async
+  ></script>
+</body>
+</html>
