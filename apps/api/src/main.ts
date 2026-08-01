@@ -87,7 +87,7 @@ async function bootstrap() {
   app.enableShutdownHooks();
 
   const port = configService.get<number>('port') ?? 3000;
-  await app.listen(port);
+  await app.listen(process.env.PORT || 3000, '0.0.0.0');
 
   Logger.log(`🚀 Nexora AI API running on port ${port} [${nodeEnv}] — prefix /${apiPrefix}`, 'Bootstrap');
 }
