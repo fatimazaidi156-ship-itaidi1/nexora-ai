@@ -8,7 +8,19 @@
  * deployment should move to httpOnly cookies + a server-side session.
  */
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:3000/api/v1';
+function resolveApiBase(): string {
+  const envUrl = process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_BASE;
+  if (envUrl) {
+    const cleanUrl = envUrl.replace(/\/+$/, '');
+    return cleanUrl.endsWith('/api/v1') ? cleanUrl : `${cleanUrl}/api/v1`;
+  }
+  if (process.env.NODE_ENV === 'development') {
+    return 'http://localhost:3000/api/v1';
+  }
+  return '/api/v1';
+}
+
+const API_BASE = resolveApiBase();
 
 export interface AuthTokens {
   accessToken: string;
